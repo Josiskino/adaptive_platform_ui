@@ -73,21 +73,25 @@ class IOS26NativeSearchTabBar {
       }
     });
 
-    // Enable native tab bar
-    await _channel.invokeMethod('enableNativeTabBar', {
-      'tabs': tabs
-          .map(
-            (tab) => {
-              'title': tab.title,
-              'sfSymbol': tab.sfSymbol,
-              'isSearch': tab.isSearchTab,
-            },
-          )
-          .toList(),
-      'selectedIndex': selectedIndex,
-    });
+    try {
+      await _channel.invokeMethod('enableNativeTabBar', {
+        'tabs': tabs
+            .map(
+              (tab) => {
+                'title': tab.title,
+                'sfSymbol': tab.sfSymbol,
+                'isSearch': tab.isSearchTab,
+              },
+            )
+            .toList(),
+        'selectedIndex': selectedIndex,
+      });
 
-    _isEnabled = true;
+      _isEnabled = true;
+    } catch (_) {
+      _channel.setMethodCallHandler(null);
+      rethrow;
+    }
   }
 
   /// Disable native tab bar and return to Flutter-only mode
@@ -97,6 +101,7 @@ class IOS26NativeSearchTabBar {
     }
 
     await _channel.invokeMethod('disableNativeTabBar');
+    _channel.setMethodCallHandler(null);
     _isEnabled = false;
   }
 

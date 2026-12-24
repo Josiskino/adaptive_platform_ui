@@ -87,6 +87,18 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
         ((resolvedColor.b * 255.0).round() & 0xff);
   }
 
+  void _detachChannel() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _lastActions = null;
+  }
+
+  @override
+  void dispose() {
+    _detachChannel();
+    super.dispose();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -96,6 +108,10 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
   @override
   void didUpdateWidget(IOS26NativeToolbar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.showNativeView) {
+      _detachChannel();
+      return;
+    }
     _syncPropsToNativeIfNeeded();
 
     if (widget.title != oldWidget.title) {
@@ -116,22 +132,24 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
     if (_lastIsDark != isDark) {
       try {
         await ch.invokeMethod('setBrightness', {'isDark': isDark});
-        _lastIsDark = isDark;
+        if (identical(ch, _channel)) _lastIsDark = isDark;
       } catch (e) {
         // Ignore errors if platform view is not yet ready
       }
     }
 
+    if (!mounted || !identical(ch, _channel)) return;
     final isRtl = _isRtl;
     if (_lastIsRtl != isRtl) {
       try {
         await ch.invokeMethod('setDirectionality', {'isRtl': isRtl});
-        _lastIsRtl = isRtl;
+        if (identical(ch, _channel)) _lastIsRtl = isRtl;
       } catch (e) {
         // The view may be gone; the next build sends the current value.
       }
     }
 
+    if (!identical(ch, _channel)) return;
     // Sync actions (per-action tint, prominent, etc.). A null list and an
     // empty one both mean "no actions", so going from null to a real list
     // (or back) has to reach the native bar too (#84).
@@ -146,6 +164,7 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
             'actions': actions.map((a) => a.toNativeMap()).toList(),
         };
         await ch.invokeMethod('updateActions', params);
+        if (!identical(ch, _channel)) return;
         _lastActions = actions != null ? List.of(actions) : null;
         _lastBackButtonWidth = backButtonWidth;
       } catch (e) {
@@ -153,6 +172,7 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
       }
     }
 
+    if (!mounted || !identical(ch, _channel)) return;
     // Sync tint color
     final tint = widget.tintColor != null
         ? _colorToARGB(widget.tintColor!)
@@ -160,6 +180,7 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
     if (_lastTint != tint) {
       try {
         await ch.invokeMethod('setStyle', {'tint': tint});
+        if (!identical(ch, _channel)) return;
         _lastTint = tint;
       } catch (e) {
         // Ignore errors if platform view is not yet ready
@@ -246,6 +267,8 @@ class _IOS26NativeToolbarState extends State<IOS26NativeToolbar> {
   }
 
   void _onPlatformViewCreated(int id) {
+    if (!mounted || !widget.showNativeView) return;
+    _detachChannel();
     _channel = MethodChannel('adaptive_platform_ui/ios26_toolbar_$id');
     _channel!.setMethodCallHandler(_handleMethodCall);
     _lastIsDark = _isDark;
