@@ -38,7 +38,9 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
     private var currentBadgeTexts: [String?] = []
     private var currentBadgeColors: [Int?] = []
     private var currentBadgeTextColors: [Int?] = []
-    private let imageCache = NSCache<NSString, UIImage>()
+    private let avatars = AvatarLoader<UIImage>(pixelSize: Int(ceil(26 * UIScreen.main.scale))) {
+        iOS26TabBarPlatformView.avatarImage(from: UIImage(cgImage: $0))
+    }
 
     /// Applies a badge to a tab bar item from the Flutter-provided styling.
     /// Precedence: a non-empty [text] wins over [count]; otherwise a positive
@@ -229,6 +231,12 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
 
         if let bg = bg { bar.barTintColor = bg }
 
+        // Runtime icons must be available to the first buildItems call.
+        self.currentFileIcons = fileIcons
+        self.currentSelectedFileIcons = selectedFileIcons
+        self.currentNetworkIcons = networkIcons
+        self.currentSelectedNetworkIcons = selectedNetworkIcons
+
         // Build tab bar items
         func buildItems(_ range: Range<Int>) -> [UITabBarItem] {
             var items: [UITabBarItem] = []
@@ -361,10 +369,6 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
         self.currentSelectedSymbols = selectedSymbols
         self.currentAssetIcons = assetIcons
         self.currentSelectedAssetIcons = selectedAssetIcons
-        self.currentFileIcons = fileIcons
-        self.currentSelectedFileIcons = selectedFileIcons
-        self.currentNetworkIcons = networkIcons
-        self.currentSelectedNetworkIcons = selectedNetworkIcons
         self.currentSearchFlags = searchFlags
         self.currentBadgeCounts = badgeCounts
         self.currentBadgeTexts = badgeTexts
@@ -877,49 +881,10 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
 
     private func loadRuntimeImage(filePath: String, networkURL: String) -> UIImage? {
         if !filePath.isEmpty, let image = UIImage(contentsOfFile: filePath) {
-            return avatarImage(from: image)
+            return Self.avatarImage(from: image)
         }
 
-        if !networkURL.isEmpty, let cached = imageCache.object(forKey: networkURL as NSString) {
-            return avatarImage(from: cached)
-        }
-
-        return nil
-    }
-
-    private func fetchNetworkImageIfNeeded(
-        urlString: String,
-        completion: @escaping (UIImage?) -> Void
-    ) {
-        guard !urlString.isEmpty else {
-            completion(nil)
-            return
-        }
-
-        if let cached = imageCache.object(forKey: urlString as NSString) {
-            completion(avatarImage(from: cached))
-            return
-        }
-
-        guard let url = URL(string: urlString) else {
-            completion(nil)
-            return
-        }
-
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self = self,
-                  let data = data,
-                  let image = UIImage(data: data) else {
-                DispatchQueue.main.async { completion(nil) }
-                return
-            }
-
-            self.imageCache.setObject(image, forKey: urlString as NSString)
-            let avatar = self.avatarImage(from: image)
-            DispatchQueue.main.async {
-                completion(avatar)
-            }
-        }.resume()
+        return avatars.cached(networkURL)
     }
 
     private func configureRuntimeImages(for item: UITabBarItem, index: Int) -> Bool {
@@ -937,7 +902,7 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
         item.selectedImage = (selectedImage ?? unselectedImage ?? placeholderAvatarImage())?.withRenderingMode(.alwaysOriginal)
 
         if unselectedImage == nil && !unselectedNetwork.isEmpty {
-            fetchNetworkImageIfNeeded(urlString: unselectedNetwork) { [weak item] avatar in
+            avatars.load(unselectedNetwork) { [weak item] avatar in
                 guard let item = item, let avatar = avatar else { return }
                 item.image = avatar.withRenderingMode(.alwaysOriginal)
                 if selectedImage == nil && selectedNetwork.isEmpty && selectedFile.isEmpty {
@@ -947,7 +912,7 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
         }
 
         if selectedImage == nil && !selectedNetwork.isEmpty {
-            fetchNetworkImageIfNeeded(urlString: selectedNetwork) { [weak item] avatar in
+            avatars.load(selectedNetwork) { [weak item] avatar in
                 guard let item = item, let avatar = avatar else { return }
                 item.selectedImage = avatar.withRenderingMode(.alwaysOriginal)
             }
@@ -985,7 +950,7 @@ class iOS26TabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
         }
     }
 
-    private func avatarImage(from image: UIImage, targetSize: CGSize = CGSize(width: 26, height: 26)) -> UIImage {
+    private static func avatarImage(from image: UIImage, targetSize: CGSize = CGSize(width: 26, height: 26)) -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: targetSize)
         return renderer.image { _ in
             UIBezierPath(ovalIn: CGRect(origin: .zero, size: targetSize)).addClip()

@@ -58,7 +58,9 @@ class iOS26GlassCapsuleView: NSObject, FlutterPlatformView {
     private var inset: CGFloat = 0
     private var stackTop: NSLayoutConstraint?
     private var stackBottom: NSLayoutConstraint?
-    private var imageCache: [String: UIImage] = [:]
+    private let avatars = AvatarLoader<UIImage>(pixelSize: Int(ceil(26 * UIScreen.main.scale))) {
+        iOS26GlassCapsuleView.avatar(UIImage(cgImage: $0))
+    }
 
     init(
         frame: CGRect,
@@ -280,23 +282,15 @@ class iOS26GlassCapsuleView: NSObject, FlutterPlatformView {
             return Self.avatar(image)
         }
         if let network = item["network"] as? String, !network.isEmpty {
-            if let cached = imageCache[network] { return cached }
-            fetch(network)
+            if let cached = avatars.cached(network) { return cached }
+            if !avatars.isLoading(network) {
+                avatars.load(network) { [weak self] avatar in
+                    if avatar != nil { self?.refreshAppearance() }
+                }
+            }
             return UIImage(systemName: "person.crop.circle")
         }
         return nil
-    }
-
-    private func fetch(_ urlString: String) {
-        guard let url = URL(string: urlString) else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data = data, let image = UIImage(data: data) else { return }
-            let avatar = Self.avatar(image)
-            DispatchQueue.main.async {
-                self?.imageCache[urlString] = avatar
-                self?.refreshAppearance()
-            }
-        }.resume()
     }
 
     private static func avatar(_ image: UIImage, side: CGFloat = 26) -> UIImage {
