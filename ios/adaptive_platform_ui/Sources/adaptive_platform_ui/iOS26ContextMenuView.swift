@@ -83,8 +83,17 @@ class iOS26ContextMenuView: NSObject, FlutterPlatformView, UIContextMenuInteract
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
-        guard let animator = animator else { preview.isHidden = true; return }
-        animator.addCompletion { [weak self] in self?.preview.isHidden = true }
+        let presentedImage = preview.image
+        let clearPreview = { [weak self] in
+            guard let self = self, self.preview.image === presentedImage else { return }
+            self.preview.isHidden = true
+            self.preview.image = nil
+        }
+        if let animator = animator {
+            animator.addCompletion(clearPreview)
+        } else {
+            clearPreview()
+        }
     }
 
     private func targetedPreview() -> UITargetedPreview? {

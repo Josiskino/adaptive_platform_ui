@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -30,6 +31,8 @@ class IOS26ContextMenu extends StatefulWidget {
 
 class _IOS26ContextMenuState extends State<IOS26ContextMenu> {
   final _boundaryKey = GlobalKey();
+  Timer? _previewTimer;
+  PointerDownEvent? _press;
   MethodChannel? _channel;
   bool? _lastIsDark;
 
@@ -44,6 +47,7 @@ class _IOS26ContextMenuState extends State<IOS26ContextMenu> {
 
   @override
   void dispose() {
+    _cancelPreview();
     _channel?.setMethodCallHandler(null);
     super.dispose();
   }
@@ -52,7 +56,17 @@ class _IOS26ContextMenuState extends State<IOS26ContextMenu> {
   Widget build(BuildContext context) {
     final labels = widget.actions.map((a) => a.title).toList();
     return Listener(
-      onPointerDown: (_) => _sendPreview(),
+      onPointerDown: _schedulePreview,
+      onPointerMove: (event) {
+        final press = _press;
+        if (press != null &&
+            event.pointer == press.pointer &&
+            (event.position - press.position).distance > kTouchSlop) {
+          _cancelPreview();
+        }
+      },
+      onPointerUp: _endPress,
+      onPointerCancel: _endPress,
       child: _ChildFirstHitTestStack(
         children: [
           RepaintBoundary(key: _boundaryKey, child: widget.child),
@@ -100,24 +114,56 @@ class _IOS26ContextMenuState extends State<IOS26ContextMenu> {
     return null;
   }
 
-  /// Snapshots the child on touch-down. Flutter holds the touch until the long
-  /// press is recognised, so the image is on the native side before the menu opens.
-  Future<void> _sendPreview() async {
+  // Wait past a quick tap, but start encoding before the long press wins.
+  void _schedulePreview(PointerDownEvent event) {
+    _cancelPreview();
+    _press = event;
+    _previewTimer = Timer(kPressTimeout, () => _sendPreview(event));
+  }
+
+  void _endPress(PointerEvent event) {
+    if (event.pointer == _press?.pointer) _cancelPreview();
+  }
+
+  void _cancelPreview() {
+    _previewTimer?.cancel();
+    _previewTimer = null;
+    _press = null;
+  }
+
+  Future<void> _sendPreview(PointerDownEvent press) async {
     final channel = _channel;
     final boundary =
         _boundaryKey.currentContext?.findRenderObject()
             as RenderRepaintBoundary?;
-    if (channel == null || boundary == null) return;
+    if (channel == null ||
+        boundary == null ||
+        !boundary.hasSize ||
+        boundary.size.isEmpty) {
+      return;
+    }
+
+    bool current() =>
+        mounted && identical(_press, press) && identical(_channel, channel);
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     final image = await boundary.toImage(pixelRatio: pixelRatio);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (bytes == null) return;
+    ByteData? bytes;
+    try {
+      if (!current()) return;
+      bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    } finally {
+      image.dispose();
+    }
+    if (bytes == null || !current()) return;
     try {
       await channel.invokeMethod('setPreview', {
         'image': bytes.buffer.asUint8List(),
       });
-    } catch (_) {}
+    } on PlatformException {
+      // The native view can be removed while its preview is in flight.
+    } on MissingPluginException {
+      // The platform channel was detached.
+    }
   }
 
   Future<void> _syncBrightnessIfNeeded() async {
